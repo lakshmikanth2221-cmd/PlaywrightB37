@@ -2,88 +2,85 @@ import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 
-import logindata from '../../testdata/login.json';
-import jobtitledata from '../../testdata/addjobtitle.json';
+import { loginpage } from '../../../pages/loginpage.po.js';
+import { AdminJobTitlePage } from '../../../pages/adminjobtitlepage.po.js';
+import logindata from '../../../testdata/login.json';
+import jobtitledata from '../../../testdata/addjobtitle.json';
+
+const { generateUniqueJobTitle } = require('../../../utilities/testDataUtils');
 
 async function loginAndOpenAddJobTitlePage(page) {
-  await page.goto('/web/index.php/auth/login');
-  await page.getByRole('textbox', { name: 'Username' }).fill(logindata.username);
-  await page.getByRole('textbox', { name: 'Password' }).fill(logindata.password);
-  await page.getByRole('button', { name: 'Login' }).click();
+  const login = new loginpage(page);
+  const jobTitles = new AdminJobTitlePage(page);
 
-  await page.locator('//a[@href="/web/index.php/admin/viewAdminModule"]').click();
-  await page.locator("//span[normalize-space(text())='Job']").click();
-  await page.getByRole('menuitem', { name: 'Job Titles' }).click();
-  await page.getByRole('button', { name: 'Add' }).click();
-}
+  await login.launchURL();
+  await login.loginWithCreds(logindata.username, logindata.password);
+  await jobTitles.openJobTitlesAndAddForm();
 
-function getUniqueJobTitle(prefix = 'Auto Job Title') {
-  return `${prefix} ${Date.now()}`;
+  return jobTitles;
 }
 
 test('should create a job title with valid details', { tag: '@Raju' }, async ({ page }) => {
-  const jobTitle = getUniqueJobTitle();
+  const jobTitle = generateUniqueJobTitle();
+  const jobTitles = await loginAndOpenAddJobTitlePage(page);
 
-  await loginAndOpenAddJobTitlePage(page);
+  await jobTitles.fillJobTitle(jobTitle);
+  await jobTitles.fillDetails(jobtitledata.jobdescription, jobtitledata.notes);
+  await jobTitles.save();
 
-  await page.getByLabel(/job title/i).fill(jobTitle);
-  await page.getByPlaceholder(/type description here/i).fill(jobtitledata.jobdescription);
-  await page.getByRole('textbox', { name: /add note/i }).fill(jobtitledata.notes);
-  await page.getByRole('button', { name: 'Save' }).click();
-
-  await expect(page).toHaveURL(/viewJobTitleList/);
-  await expect(page.getByText(jobTitle)).toBeVisible();
+  await jobTitles.verifyJobTitleListPage();
+  await jobTitles.verifyJobTitleVisible(jobTitle);
 });
 
 test('should not save when job title is empty', async ({ page }) => {
-  await loginAndOpenAddJobTitlePage(page);
+  const jobTitles = await loginAndOpenAddJobTitlePage(page);
 
-  await page.getByRole('button', { name: 'Save' }).click();
+  await jobTitles.save();
 
-  await expect(page.getByText(/required/i).first()).toBeVisible();
-  await expect(page).not.toHaveURL(/viewJobTitleList/);
+  await jobTitles.verifyRequiredValidation();
+  await jobTitles.verifyNotOnJobTitleListPage();
 });
 
 test('should not save a duplicate job title', async ({ page }) => {
-  const jobTitle = getUniqueJobTitle('Duplicate Title');
+  const jobTitle = generateUniqueJobTitle('Duplicate Title');
+  const jobTitles = await loginAndOpenAddJobTitlePage(page);
 
-  await loginAndOpenAddJobTitlePage(page);
-  await page.getByLabel(/job title/i).fill(jobTitle);
-  await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page).toHaveURL(/viewJobTitleList/);
+  await jobTitles.fillJobTitle(jobTitle);
+  await jobTitles.save();
+  await jobTitles.verifyJobTitleListPage();
 
-  await page.getByRole('button', { name: 'Add' }).click();
-  await page.getByLabel(/job title/i).fill(jobTitle);
-  await page.getByRole('button', { name: 'Save' }).click();
+  await jobTitles.openAddJobTitleForm();
+  await jobTitles.fillJobTitle(jobTitle);
+  await jobTitles.save();
 
-  await expect(page.getByText(/already exists|duplicate/i)).toBeVisible();
+  await jobTitles.verifyDuplicateValidation();
 });
 
 test('should upload a valid job specification file and show the file name', async ({ page }, testInfo) => {
-  const jobTitle = getUniqueJobTitle('Uploaded Job');
+  const jobTitle = generateUniqueJobTitle('Uploaded Job');
   const filePath = testInfo.outputPath('job-spec.pdf');
   fs.writeFileSync(filePath, '%PDF-1.4\n%sample pdf');
 
-  await loginAndOpenAddJobTitlePage(page);
-  await page.getByLabel(/job title/i).fill(jobTitle);
-  await page.locator('input[type="file"]').setInputFiles(filePath);
+  const jobTitles = await loginAndOpenAddJobTitlePage(page);
 
-  await expect(page.getByText(path.basename(filePath))).toBeVisible();
+  await jobTitles.fillJobTitle(jobTitle);
+  await jobTitles.uploadSpecification(filePath);
+  await jobTitles.verifyUploadedFileName(path.basename(filePath));
 
-  await page.getByRole('button', { name: 'Save' }).click();
-  await expect(page).toHaveURL(/viewJobTitleList/);
+  await jobTitles.save();
+  await jobTitles.verifyJobTitleListPage();
 });
 
 test('should allow cancel without saving the job title', async ({ page }) => {
-  const jobTitle = getUniqueJobTitle('Cancelled Job');
+  const jobTitle = generateUniqueJobTitle('Cancelled Job');
+  const jobTitles = await loginAndOpenAddJobTitlePage(page);
 
-  await loginAndOpenAddJobTitlePage(page);
-  await page.getByLabel(/job title/i).fill(jobTitle);
-  await page.getByPlaceholder(/type description here/i).fill(jobtitledata.jobdescription);
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await jobTitles.fillJobTitle(jobTitle);
+  await jobTitles.fillDetails(jobtitledata.jobdescription, '');
+  await jobTitles.cancel();
 
-  await expect(page).toHaveURL(/viewJobTitleList/);
-  await expect(page.getByText(jobTitle)).not.toBeVisible();
+  await jobTitles.verifyJobTitleListPage();
+  await jobTitles.verifyJobTitleNotVisible(jobTitle);
 });
 
 
